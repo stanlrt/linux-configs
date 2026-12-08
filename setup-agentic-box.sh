@@ -59,7 +59,7 @@ link() {
 
 echo "==> 1. Installing base packages..."
 sudo apt-get update -qq
-sudo apt-get install -y -qq zsh git curl jq ca-certificates gnupg cron
+sudo apt-get install -y -qq zsh git curl jq ca-certificates gnupg cron bc
 
 echo "==> 2. Installing Node.js ${NODE_MAJOR} (skipped if node exists)..."
 if ! command -v node >/dev/null; then
@@ -122,12 +122,23 @@ put shell/zshrc "$HOME/.zshrc" 644
 put shell/zshenv "$HOME/.zshenv" 644
 put shell/aliases.zsh "$HOME/.zsh/aliases.zsh" 644
 
-echo "==> 10. Installing the daily cache trim (cron, 04:00)..."
+echo "==> 10. Installing disk upkeep: cache trim (cron, 04:00) and prune-disk (daily timer)..."
 put maint/clean-caches.sh "$HOME/.local/bin/clean-caches.sh" 755
 mkdir -p "$HOME/.local/state"
 CRON_LINE="0 4 * * * $HOME/.local/bin/clean-caches.sh >> $HOME/.local/state/clean-caches.log 2>&1"
 if ! crontab -l 2>/dev/null | grep -qF "clean-caches.sh"; then
   { crontab -l 2>/dev/null || true; echo "$CRON_LINE"; } | crontab -
+fi
+put maint/prune-disk.sh "$HOME/.local/bin/prune-disk.sh" 755
+put maint/prune-disk.service "$HOME/.config/systemd/user/prune-disk.service" 644
+put maint/prune-disk.timer "$HOME/.config/systemd/user/prune-disk.timer" 644
+systemctl --user daemon-reload
+systemctl --user enable --now prune-disk.timer
+# chrome-reaper (step 6) replaced the old reap-orphan-chrome.sh cron job.
+if crontab -l 2>/dev/null | grep -qF "reap-orphan-chrome.sh"; then
+  crontab -l | { grep -vF "reap-orphan-chrome.sh" || true; } | crontab -
+  rm -f "$HOME/.local/bin/reap-orphan-chrome.sh"
+  echo "    removed old reap-orphan-chrome.sh cron job"
 fi
 
 echo "==> 11. Setting zsh as login shell..."

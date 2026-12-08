@@ -1,0 +1,8 @@
+[Unit]
+Description=Run prune-disk daily
+[Timer]
+OnBootSec=10min
+OnCalendar=daily
+Persistent=true
+[Install]
+WantedBy=timers.target

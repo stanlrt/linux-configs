@@ -17,21 +17,28 @@
 #   C. Orphaned Chrome / mcp whose bridge already died uncleanly (e.g. SIGKILL,
 #      which skips the group-teardown handler): reaped immediately by age too,
 #      so leaked Chrome never lives past MAX_AGE_H.
+#   D. Any other orphaned Chrome (e.g. from Playwright or a session whose node
+#      parent died) older than ORPHAN_GRACE_S. An orphan is adopted by PID 1 or,
+#      inside a login session, by the user's `systemd --user`. A live session
+#      always keeps a live node parent, so a systemd parent means nobody owns it.
+#      SIGKILL, because an orphan has no parent left to shut it down cleanly.
+#      (Replaces the old reap-orphan-chrome.sh cron job.)
 set -uo pipefail
 MAX_AGE_H=6                       # cap: nothing of ours (chrome/bridge/mcp) lives longer
 uid=$(id -u)
 root="/run/user/$uid/chrome"
 max_age_s=$(( MAX_AGE_H * 3600 ))
+ORPHAN_GRACE_S="${REAP_CHROME_GRACE:-1200}"   # arm D: skip orphans younger than 20 min (startup race)
 
 # Refuse to signal Claude, ever. Belt-and-suspenders on top of the patterns.
-kill_safe() { # pid reason
-  local pid="$1" why="$2" comm
+kill_safe() { # pid reason [signal]
+  local pid="$1" why="$2" sig="${3:-TERM}" comm
   comm=$(ps -o comm= -p "$pid" 2>/dev/null || true)
   if [ "$comm" = claude ]; then
     logger -t chrome-reaper "REFUSED to kill claude pid=$pid"
     return 1
   fi
-  if kill "$pid" 2>/dev/null; then
+  if kill -s "$sig" "$pid" 2>/dev/null; then
     logger -t chrome-reaper "reaped pid=$pid comm=$comm ($why)"
   fi
 }
@@ -66,5 +73,13 @@ ps -eo pid=,ppid=,etimes=,comm=,args= | while read -r pid ppid etimes comm args;
       { [ "$etimes" -ge "$max_age_s" ] || [ "$ppid" = 1 ]; } \
         && kill_safe "$pid" "leftover chrome/mcp old=${etimes}s ppid=$ppid"
       continue ;;
+  esac
+
+  # Arm D: any other orphaned Chrome past the grace period.
+  case "$comm" in
+    chrome|chrome_crashpad*|chrome-devtools)
+      [ "$etimes" -ge "$ORPHAN_GRACE_S" ] || continue
+      [ "$ppid" = 1 ] || [ "$(ps -o comm= -p "$ppid" 2>/dev/null)" = systemd ] || continue
+      kill_safe "$pid" "orphan chrome old=${etimes}s" KILL ;;
   esac
 done

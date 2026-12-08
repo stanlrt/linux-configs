@@ -1,0 +1,7 @@
+[Unit]
+Description=Prune old auto-updater versions and stale /tmp leftovers
+[Service]
+Type=oneshot
+Nice=19
+IOSchedulingClass=idle
+ExecStart=%h/.local/bin/prune-disk.sh
