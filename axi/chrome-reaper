@@ -21,9 +21,8 @@
 #      is reaped once that Claude process is gone, at any age. Backstop: a
 #      bridge whose Claude is still alive is reaped at OWNED_MAX_AGE_H (48 h),
 #      so a forgotten Claude tab cannot hold ~300-500 MB of Chrome for days.
-#      A bridge with no
-#      CLAUDE_PID (another agent, or started by hand) is reaped at
-#      NO_OWNER_MAX_AGE_H. axi records no activity, and CPU time is no usable
+#      A bridge with no CLAUDE_PID (another agent, or started by hand) is
+#      reaped at NO_OWNER_MAX_AGE_H. axi records no activity, and CPU time is no usable
 #      idle signal (measured: idle timers cost more ticks than some commands).
 #   C. Orphaned mcp / puppeteer Chrome whose parent died (e.g. its bridge was
 #      SIGKILLed, which skips the group-teardown handler, or the Claude that ran
