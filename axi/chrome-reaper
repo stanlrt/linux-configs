@@ -5,20 +5,32 @@
 # must survive. The kill patterns only match chrome / axi-bridge / mcp, AND an
 # explicit comm-guard refuses any pid whose command is `claude`.
 #
+# SECOND RULE: never kill a browser an agent is still using. A killed axi
+# session loses its tabs, logins and page state, and the agent fails or loses
+# its place. So the reaper judges by OWNER, not by age, wherever it can.
+#
 # What leaks and how each arm catches it:
-#   A. chrome launched via ~/bin/chrome-run  -> under $root, owner-pidfile + age.
-#   B. axi bridge (chrome-devtools-axi-bridge) older than MAX_AGE_H. The bridge
-#      is the detached process-group leader; SIGTERM triggers its own handler
-#      which kills the whole group (its chrome-devtools-mcp + Chrome children).
-#      This is the workhorse: an ended conversation leaves its bridge running
-#      with a live Chrome (Chrome's ppid is the mcp child, not 1), so only age
-#      reliably distinguishes it. A reaped bridge just makes the session's next
-#      browser call reconnect (axi handles the reconnect gracefully).
-#   C. Orphaned Chrome / mcp whose bridge already died uncleanly (e.g. SIGKILL,
-#      which skips the group-teardown handler): reaped immediately by age too,
-#      so leaked Chrome never lives past MAX_AGE_H.
+#   A. chrome launched via ~/bin/chrome-run (under $root): reaped once the
+#      owner pid in its owner.pid file is gone. Without an owner file, reaped
+#      at NO_OWNER_MAX_AGE_H.
+#   B. axi bridge (chrome-devtools-axi-bridge). The bridge is the detached
+#      process-group leader; SIGTERM triggers its own handler, which kills the
+#      whole group (its chrome-devtools-mcp + Chrome children). An ended
+#      conversation leaves its bridge running with a live Chrome. The bridge
+#      inherits CLAUDE_PID from the Claude Code session that started it, so it
+#      is reaped once that Claude process is gone, at any age. Backstop: a
+#      bridge whose Claude is still alive is reaped at OWNED_MAX_AGE_H (48 h),
+#      so a forgotten Claude tab cannot hold ~300-500 MB of Chrome for days.
+#      A bridge with no
+#      CLAUDE_PID (another agent, or started by hand) is reaped at
+#      NO_OWNER_MAX_AGE_H. axi records no activity, and CPU time is no usable
+#      idle signal (measured: idle timers cost more ticks than some commands).
+#   C. Orphaned mcp / puppeteer Chrome whose parent died (e.g. its bridge was
+#      SIGKILLed, which skips the group-teardown handler, or the Claude that ran
+#      chrome-devtools-mcp as an MCP server exited). Reaped at once: an orphan
+#      has nobody left to send it commands.
 #   D. Any other orphaned Chrome browser (e.g. from Playwright, or a session
-#      whose node parent died) older than ORPHAN_GRACE_S (default MAX_AGE_H).
+#      whose node parent died) older than ORPHAN_GRACE_S (default 6 h).
 #      An orphan is adopted by PID 1 or, inside a login session, by the user's
 #      `systemd --user`. False positives break agents, so this arm is narrow:
 #        - only the browser process (no --type=); its helpers exit with it;
@@ -29,11 +41,13 @@
 #      (Replaces the old reap-orphan-chrome.sh cron job, which used PPID 1 only
 #      and so missed orphans adopted by systemd --user.)
 set -uo pipefail
-MAX_AGE_H=6                       # cap: nothing of ours (chrome/bridge/mcp) lives longer
+NO_OWNER_MAX_AGE_H="${REAP_CHROME_NO_OWNER_MAX_AGE_H:-24}"  # arms A, B: cap when the owner is unknown
+OWNED_MAX_AGE_H="${REAP_CHROME_OWNED_MAX_AGE_H:-48}"        # arm B: cap even while the owner lives
+ORPHAN_GRACE_S="${REAP_CHROME_GRACE:-21600}"                # arm D minimum age (6 h)
 uid=$(id -u)
 root="/run/user/$uid/chrome"
-max_age_s=$(( MAX_AGE_H * 3600 ))
-ORPHAN_GRACE_S="${REAP_CHROME_GRACE:-$max_age_s}"   # arm D minimum age
+no_owner_max_s=$(( NO_OWNER_MAX_AGE_H * 3600 ))
+owned_max_s=$(( OWNED_MAX_AGE_H * 3600 ))
 
 # Refuse to signal Claude, ever. Belt-and-suspenders on top of the patterns.
 kill_safe() { # pid reason
@@ -51,6 +65,14 @@ kill_safe() { # pid reason
 # True if pid $1 is PID 1 or a systemd instance (which adopts orphans).
 orphaned_parent() { [ "$1" = 1 ] || [ "$(ps -o comm= -p "$1" 2>/dev/null)" = systemd ]; }
 
+# True if Claude pid $1 is alive and started before process $2 (etimes $3).
+# The start-time check stops a reused pid from keeping a dead session alive.
+claude_alive() {
+  local owner="$1" etimes="$2" o_comm o_etimes
+  read -r o_comm o_etimes < <(ps -o comm=,etimes= -p "$owner" 2>/dev/null) || return 1
+  [ "$o_comm" = claude ] && [ "${o_etimes:-0}" -ge "$etimes" ]
+}
+
 ps -eo pid=,ppid=,etimes=,comm=,args= | while read -r pid ppid etimes comm args; do
   # Never touch a Claude process, whatever else matches.
   [ "$comm" = claude ] && continue
@@ -61,25 +83,36 @@ ps -eo pid=,ppid=,etimes=,comm=,args= | while read -r pid ppid etimes comm args;
       dir=$(sed -n 's/.*--user-data-dir=\('"$root"'\/[^ ]*\)\/profile.*/\1/p' <<<"$args")
       [ -n "$dir" ] || continue
       owner=""; [ -f "$dir/owner.pid" ] && owner=$(cat "$dir/owner.pid")
-      if { [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; } || [ "$etimes" -ge "$max_age_s" ]; then
-        kill_safe "$pid" "chrome-run owner-gone/old" && rm -rf "$dir"
+      if [ -n "$owner" ]; then
+        kill -0 "$owner" 2>/dev/null && continue
+        kill_safe "$pid" "chrome-run owner $owner gone" && rm -rf "$dir"
+      elif [ "$etimes" -ge "$no_owner_max_s" ]; then
+        kill_safe "$pid" "chrome-run no owner, old=${etimes}s" && rm -rf "$dir"
       fi
       continue ;;
   esac
 
-  # Arm B: axi bridge older than MAX_AGE_H — SIGTERM cascades to its group.
-  case "$args" in
-    *chrome-devtools-axi-bridge*)
-      [ "$etimes" -ge "$max_age_s" ] && kill_safe "$pid" "axi bridge old=${etimes}s"
+  # Arm B: axi bridge whose Claude owner is gone — SIGTERM cascades to its group.
+  case "$comm:$args" in
+    node*:*chrome-devtools-axi-bridge*)
+      owner=$(tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null | sed -n 's/^CLAUDE_PID=//p')
+      if [ -n "$owner" ]; then
+        if claude_alive "$owner" "$etimes"; then
+          [ "$etimes" -ge "$owned_max_s" ] && kill_safe "$pid" "axi bridge, owner alive but old=${etimes}s"
+          continue
+        fi
+        kill_safe "$pid" "axi bridge, owner claude $owner gone"
+      elif [ "$etimes" -ge "$no_owner_max_s" ]; then
+        kill_safe "$pid" "axi bridge, no owner, old=${etimes}s"
+      fi
       continue ;;
   esac
 
-  # Arm C: leftover mcp node OR puppeteer Chrome (bridge already gone),
-  #        reaped by age so nothing outlives MAX_AGE_H.
-  case "$args" in
-    *chrome-devtools-mcp*|*puppeteer_dev_chrome_profile*)
-      { [ "$etimes" -ge "$max_age_s" ] || [ "$ppid" = 1 ]; } \
-        && kill_safe "$pid" "leftover chrome/mcp old=${etimes}s ppid=$ppid"
+  # Arm C: orphaned mcp node OR puppeteer Chrome browser (its parent died).
+  case "$comm:$args" in
+    node*:*chrome-devtools-mcp*|chrome-devtools:*|chrome:*puppeteer_dev_chrome_profile*|headless_shell:*puppeteer_dev_chrome_profile*)
+      case "$args" in *--type=*) continue ;; esac
+      orphaned_parent "$ppid" && kill_safe "$pid" "orphan chrome/mcp ppid=$ppid"
       continue ;;
   esac
 
