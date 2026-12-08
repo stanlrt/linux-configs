@@ -23,7 +23,7 @@ link() {
 
 echo "==> 1. Installing base packages..."
 sudo apt-get update -qq
-sudo apt-get install -y -qq zsh git curl jq ca-certificates gnupg
+sudo apt-get install -y -qq zsh git curl jq ca-certificates gnupg cron
 
 echo "==> 2. Installing Node.js ${NODE_MAJOR} (skipped if node exists)..."
 if ! command -v node >/dev/null; then
@@ -86,7 +86,15 @@ link "$REPO/shell/zshrc" "$HOME/.zshrc"
 link "$REPO/shell/zshenv" "$HOME/.zshenv"
 link "$REPO/shell/aliases.zsh" "$HOME/.zsh/aliases.zsh"
 
-echo "==> 10. Setting zsh as login shell..."
+echo "==> 10. Installing the daily cache trim (cron, 04:00)..."
+link "$REPO/maint/clean-caches.sh" "$HOME/.local/bin/clean-caches.sh"
+mkdir -p "$HOME/.local/state"
+CRON_LINE="0 4 * * * $HOME/.local/bin/clean-caches.sh >> $HOME/.local/state/clean-caches.log 2>&1"
+if ! crontab -l 2>/dev/null | grep -qF "clean-caches.sh"; then
+  { crontab -l 2>/dev/null || true; echo "$CRON_LINE"; } | crontab -
+fi
+
+echo "==> 11. Setting zsh as login shell..."
 ZSH_BIN="$(command -v zsh)"
 if [ "$(getent passwd "$USER" | cut -d: -f7)" != "$ZSH_BIN" ]; then
   sudo chsh -s "$ZSH_BIN" "$USER"
