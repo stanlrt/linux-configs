@@ -1,15 +1,41 @@
 #!/usr/bin/env bash
 # Set up an agentic dev box: zsh (plugins, starship, aliases) and the
 # chrome-devtools-axi browser tool with its Chrome memory cap and reaper.
-# Safe to re-run. Run from a clone of this repo: dotfiles are symlinked to it,
-# so a later `git pull` updates them.
+# Safe to re-run. Works on its own: config files are copied into place, from
+# the repo clone next to this script if there is one, else from GitHub (main).
+#   curl -fsSL https://raw.githubusercontent.com/stanlrt/linux-configs/main/setup-agentic-box.sh | bash
+# Re-run the script to pick up config changes.
 set -euo pipefail
 
-REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+RAW="https://raw.githubusercontent.com/stanlrt/linux-configs/main"
+REPO=""
+[ -n "${BASH_SOURCE[0]:-}" ] && REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 NODE_MAJOR="${NODE_MAJOR:-24}"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 
-# Symlink $1 (repo file) to $2. A real file at $2 is backed up first.
+# Copy repo file $1 to $2 with mode $3. A different file at $2 is backed up
+# first; a symlink at $2 (left by an older version of this script) is replaced.
+put() {
+  local rel="$1" dst="$2" mode="$3" tmp
+  tmp="$(mktemp)"
+  if [ -n "$REPO" ] && [ -f "$REPO/$rel" ]; then
+    cp "$REPO/$rel" "$tmp"
+  else
+    curl -fsSL "$RAW/$rel" -o "$tmp"
+  fi
+  mkdir -p "$(dirname "$dst")"
+  if [ -L "$dst" ]; then
+    rm -f "$dst"
+  elif [ -e "$dst" ]; then
+    if cmp -s "$tmp" "$dst"; then rm -f "$tmp"; return; fi
+    mv "$dst" "$dst.bak-$STAMP"
+    echo "    backed up $dst -> $dst.bak-$STAMP"
+  fi
+  install -m "$mode" "$tmp" "$dst"
+  rm -f "$tmp"
+}
+
+# Symlink $1 to $2. A real file at $2 is backed up first.
 link() {
   local src="$1" dst="$2"
   mkdir -p "$(dirname "$dst")"
@@ -57,10 +83,10 @@ else
 fi
 
 echo "==> 6. Installing chrome-run, chrome-reaper and the reaper timer..."
-link "$REPO/axi/chrome-run" "$HOME/bin/chrome-run"
-link "$REPO/axi/chrome-reaper" "$HOME/bin/chrome-reaper"
-link "$REPO/axi/chrome-reaper.service" "$HOME/.config/systemd/user/chrome-reaper.service"
-link "$REPO/axi/chrome-reaper.timer" "$HOME/.config/systemd/user/chrome-reaper.timer"
+put axi/chrome-run "$HOME/bin/chrome-run" 755
+put axi/chrome-reaper "$HOME/bin/chrome-reaper" 755
+put axi/chrome-reaper.service "$HOME/.config/systemd/user/chrome-reaper.service" 644
+put axi/chrome-reaper.timer "$HOME/.config/systemd/user/chrome-reaper.timer" 644
 # Linger keeps the user timer running when nobody is logged in.
 sudo loginctl enable-linger "$USER"
 systemctl --user daemon-reload
@@ -81,13 +107,13 @@ for p in zsh-autosuggestions zsh-syntax-highlighting; do
   fi
 done
 
-echo "==> 9. Linking zsh dotfiles..."
-link "$REPO/shell/zshrc" "$HOME/.zshrc"
-link "$REPO/shell/zshenv" "$HOME/.zshenv"
-link "$REPO/shell/aliases.zsh" "$HOME/.zsh/aliases.zsh"
+echo "==> 9. Installing zsh dotfiles..."
+put shell/zshrc "$HOME/.zshrc" 644
+put shell/zshenv "$HOME/.zshenv" 644
+put shell/aliases.zsh "$HOME/.zsh/aliases.zsh" 644
 
 echo "==> 10. Installing the daily cache trim (cron, 04:00)..."
-link "$REPO/maint/clean-caches.sh" "$HOME/.local/bin/clean-caches.sh"
+put maint/clean-caches.sh "$HOME/.local/bin/clean-caches.sh" 755
 mkdir -p "$HOME/.local/state"
 CRON_LINE="0 4 * * * $HOME/.local/bin/clean-caches.sh >> $HOME/.local/state/clean-caches.log 2>&1"
 if ! crontab -l 2>/dev/null | grep -qF "clean-caches.sh"; then
