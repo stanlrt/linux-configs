@@ -34,7 +34,8 @@ if [ -z "$REPO" ] || [ ! -f "$REPO/lib/common.sh" ]; then
   fi
   tar -xzf "$tmp/repo.tgz" -C "$tmp" --strip-components=1
   # Give the menu the terminal back: stdin may be the pipe this script came from.
-  if [ -r /dev/tty ]; then exec bash "$tmp/setup.sh" "$@" </dev/tty; fi
+  # -r is not enough: /dev/tty exists but cannot be opened without a terminal.
+  if (exec </dev/tty) 2>/dev/null; then exec bash "$tmp/setup.sh" "$@" </dev/tty; fi
   exec bash "$tmp/setup.sh" "$@"
 fi
 
