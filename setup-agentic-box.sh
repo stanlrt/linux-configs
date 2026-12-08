@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # Set up an agentic dev box: zsh (plugins, starship, aliases) and the
 # chrome-devtools-axi browser tool with its Chrome memory cap and reaper.
-# Safe to re-run. Works on its own: config files are copied into place, from
-# the repo clone next to this script if there is one, else from GitHub (main).
-#   curl -fsSL https://raw.githubusercontent.com/stanlrt/linux-configs/main/setup-agentic-box.sh | bash
+# Safe to re-run. Config files are copied into place, so the repo clone can be
+# deleted afterwards. They come from the clone next to this script if there is
+# one, else from GitHub (main). The repo is private: the download uses `gh`
+# when it is logged in, else the GITHUB_TOKEN variable.
+#   gh repo clone stanlrt/linux-configs /tmp/lc && /tmp/lc/setup-agentic-box.sh
 # Re-run the script to pick up config changes.
 set -euo pipefail
 
-RAW="https://raw.githubusercontent.com/stanlrt/linux-configs/main"
+GH_REPO="stanlrt/linux-configs"
 REPO=""
 [ -n "${BASH_SOURCE[0]:-}" ] && REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 NODE_MAJOR="${NODE_MAJOR:-24}"
@@ -20,8 +22,16 @@ put() {
   tmp="$(mktemp)"
   if [ -n "$REPO" ] && [ -f "$REPO/$rel" ]; then
     cp "$REPO/$rel" "$tmp"
+  elif command -v gh >/dev/null && gh auth status >/dev/null 2>&1; then
+    gh api -H "Accept: application/vnd.github.raw" "repos/$GH_REPO/contents/$rel" >"$tmp"
+  elif [ -n "${GITHUB_TOKEN:-}" ]; then
+    curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" \
+      -H "Accept: application/vnd.github.raw" \
+      "https://api.github.com/repos/$GH_REPO/contents/$rel" -o "$tmp"
   else
-    curl -fsSL "$RAW/$rel" -o "$tmp"
+    echo "ERROR: cannot read $rel. Run the script from a clone of $GH_REPO," >&2
+    echo "       log in with 'gh auth login', or set GITHUB_TOKEN." >&2
+    rm -f "$tmp"; exit 1
   fi
   mkdir -p "$(dirname "$dst")"
   if [ -L "$dst" ]; then
