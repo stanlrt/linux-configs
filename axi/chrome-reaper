@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Reap leaked headless-Chrome + axi/mcp bridge trees.
+#
+# HARD RULE: this script never signals a `claude` process. Claude conversations
+# must survive. The kill patterns only match chrome / axi-bridge / mcp, AND an
+# explicit comm-guard refuses any pid whose command is `claude`.
+#
+# What leaks and how each arm catches it:
+#   A. chrome launched via ~/bin/chrome-run  -> under $root, owner-pidfile + age.
+#   B. axi bridge (chrome-devtools-axi-bridge) older than MAX_AGE_H. The bridge
+#      is the detached process-group leader; SIGTERM triggers its own handler
+#      which kills the whole group (its chrome-devtools-mcp + Chrome children).
+#      This is the workhorse: an ended conversation leaves its bridge running
+#      with a live Chrome (Chrome's ppid is the mcp child, not 1), so only age
+#      reliably distinguishes it. A reaped bridge just makes the session's next
+#      browser call reconnect (axi handles the reconnect gracefully).
+#   C. Orphaned Chrome / mcp whose bridge already died uncleanly (e.g. SIGKILL,
+#      which skips the group-teardown handler): reaped immediately by age too,
+#      so leaked Chrome never lives past MAX_AGE_H.
+set -uo pipefail
+MAX_AGE_H=6                       # cap: nothing of ours (chrome/bridge/mcp) lives longer
+uid=$(id -u)
+root="/run/user/$uid/chrome"
+max_age_s=$(( MAX_AGE_H * 3600 ))
+
+# Refuse to signal Claude, ever. Belt-and-suspenders on top of the patterns.
+kill_safe() { # pid reason
+  local pid="$1" why="$2" comm
+  comm=$(ps -o comm= -p "$pid" 2>/dev/null || true)
+  if [ "$comm" = claude ]; then
+    logger -t chrome-reaper "REFUSED to kill claude pid=$pid"
+    return 1
+  fi
+  if kill "$pid" 2>/dev/null; then
+    logger -t chrome-reaper "reaped pid=$pid comm=$comm ($why)"
+  fi
+}
+
+ps -eo pid=,ppid=,etimes=,comm=,args= | while read -r pid ppid etimes comm args; do
+  # Never touch a Claude process, whatever else matches.
+  [ "$comm" = claude ] && continue
+
+  # Arm A: chrome launched via chrome-run (under $root) — owner gone OR too old.
+  case "$args" in
+    *"--user-data-dir=$root/"*)
+      dir=$(sed -n 's/.*--user-data-dir=\('"$root"'\/[^ ]*\)\/profile.*/\1/p' <<<"$args")
+      [ -n "$dir" ] || continue
+      owner=""; [ -f "$dir/owner.pid" ] && owner=$(cat "$dir/owner.pid")
+      if { [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; } || [ "$etimes" -ge "$max_age_s" ]; then
+        kill_safe "$pid" "chrome-run owner-gone/old" && rm -rf "$dir"
+      fi
+      continue ;;
+  esac
+
+  # Arm B: axi bridge older than MAX_AGE_H — SIGTERM cascades to its group.
+  case "$args" in
+    *chrome-devtools-axi-bridge*)
+      [ "$etimes" -ge "$max_age_s" ] && kill_safe "$pid" "axi bridge old=${etimes}s"
+      continue ;;
+  esac
+
+  # Arm C: leftover mcp node OR puppeteer Chrome (bridge already gone),
+  #        reaped by age so nothing outlives MAX_AGE_H.
+  case "$args" in
+    *chrome-devtools-mcp*|*puppeteer_dev_chrome_profile*)
+      { [ "$etimes" -ge "$max_age_s" ] || [ "$ppid" = 1 ]; } \
+        && kill_safe "$pid" "leftover chrome/mcp old=${etimes}s ppid=$ppid"
+      continue ;;
+  esac
+done

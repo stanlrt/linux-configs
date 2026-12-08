@@ -1,0 +1,55 @@
+# ~/.zshrc — installed by linux-configs/setup-agentic-box.sh
+# Machine-specific settings belong in ~/.zshrc.local (not tracked).
+
+# --- History ---
+HISTFILE=~/.zsh_history
+HISTSIZE=100000
+SAVEHIST=200000
+setopt SHARE_HISTORY HIST_IGNORE_ALL_DUPS HIST_IGNORE_SPACE \
+       HIST_REDUCE_BLANKS EXTENDED_HISTORY INC_APPEND_HISTORY
+setopt AUTO_CD INTERACTIVE_COMMENTS
+
+# --- Completion (case-insensitive, menu select) ---
+autoload -Uz compinit && compinit -u
+zstyle ':completion:*' matcher-list 'm:{a-zA-Z}={A-Za-z}'
+zstyle ':completion:*' menu select
+
+# --- Autosuggestions (fish-style ghost text; press -> to accept) ---
+[ -f ~/.zsh/zsh-autosuggestions/zsh-autosuggestions.zsh ] && \
+  source ~/.zsh/zsh-autosuggestions/zsh-autosuggestions.zsh
+
+# --- Prefix history search on Up/Down ---
+autoload -U up-line-or-beginning-search down-line-or-beginning-search
+zle -N up-line-or-beginning-search
+zle -N down-line-or-beginning-search
+bindkey '^[[A' up-line-or-beginning-search
+bindkey '^[[B' down-line-or-beginning-search
+
+# --- Aliases ---
+[ -f ~/.zsh/aliases.zsh ] && source ~/.zsh/aliases.zsh
+
+# --- Self-heal terminal mouse mode ---
+# If an app (e.g. an OOM-killed `claude`) dies without resetting mouse
+# reporting, the terminal keeps streaming mouse-motion escapes into the shell
+# and freezes it. Disabling every mouse mode on each prompt draw means the very
+# next prompt clears it instead of hanging forever.
+_reset_mouse_mode() {
+  print -n '\e[?1000l\e[?1001l\e[?1002l\e[?1003l\e[?1004l\e[?1005l\e[?1006l\e[?1015l'
+}
+autoload -Uz add-zsh-hook
+add-zsh-hook precmd _reset_mouse_mode
+
+# --- axi: pin chrome-devtools-mcp so axi does not npx-resolve @latest on every spawn ---
+_axi_mcp="$HOME/.npm-global/lib/node_modules/chrome-devtools-mcp/build/src/bin/chrome-devtools-mcp.js"
+[ -f "$_axi_mcp" ] && export CHROME_DEVTOOLS_AXI_MCP_PATH="$_axi_mcp"
+unset _axi_mcp
+
+# --- Prompt ---
+command -v starship >/dev/null && eval "$(starship init zsh)"
+
+# --- Machine-specific overrides ---
+[ -f ~/.zshrc.local ] && source ~/.zshrc.local
+
+# --- Syntax highlighting (MUST be sourced last) ---
+[ -f ~/.zsh/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ] && \
+  source ~/.zsh/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh

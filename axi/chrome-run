@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# chrome-run <chrome-args...> — one isolated, memory-capped headless Chrome per call.
+set -euo pipefail
+id="chrome-$$-$(date +%s)"
+dir="/run/user/$(id -u)/chrome/$id"
+mkdir -p "$dir"
+# Record the launching shell's parent, so the reaper can tell if the owner is gone.
+echo "$PPID" > "$dir/owner.pid"
+
+# MemoryMax caps RAM; MemorySwapMax=0 forbids swapping the leak into the box.
+# If Chrome exceeds the cap, systemd OOM-kills this scope, not the whole VPS.
+exec systemd-run --user --scope \
+  -p MemoryMax=1500M -p MemorySwapMax=0 \
+  --unit="$id" \
+  google-chrome --headless=new \
+    --user-data-dir="$dir/profile" \
+    --remote-debugging-port=0 \
+    "$@"
