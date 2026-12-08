@@ -1,4 +1,4 @@
-# ~/.zshrc — installed by linux-configs/setup-agentic-box.sh (a re-run replaces it and keeps a .bak-* copy)
+# ~/.zshrc — installed by linux-configs/setup.sh (module shell) (a re-run replaces it and keeps a .bak-* copy)
 # Machine-specific settings belong in ~/.zshrc.local (not tracked).
 
 # --- History ---

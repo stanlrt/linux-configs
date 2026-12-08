@@ -1,4 +1,4 @@
-# Generic aliases — installed by linux-configs/setup-agentic-box.sh
+# Generic aliases — installed by linux-configs/setup.sh (module shell)
 alias ls='ls --color=auto'
 alias ll='ls -alFh'
 alias la='ls -A'

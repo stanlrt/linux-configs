@@ -17,7 +17,7 @@
 #   E. /tmp/claude-$UID/<project>/<session>: untouched for 7 days.
 #
 # PRUNE_DRY=1 prints what would be deleted and deletes nothing.
-# Installed by setup-agentic-box.sh with the systemd user timer prune-disk.timer
+# Installed by setup.sh (module disk) with the systemd user timer prune-disk.timer
 # (daily, Persistent=true).
 set -uo pipefail
 

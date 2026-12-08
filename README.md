@@ -1,52 +1,65 @@
 # linux-configs
 
-Setup scripts for Ubuntu boxes that run coding agents (Claude Code, Codex).
-Both scripts are safe to re-run.
+Setup for Ubuntu boxes that run coding agents (Claude Code, Codex). One entry
+point, `setup.sh`, shows a checkbox menu of modules and runs the checked ones.
+Every module is safe to re-run.
 
-| Script | What it sets up | Needs sudo |
-|---|---|---|
-| `setup-lowram-agentic.sh` | Memory tuning for small boxes: zswap, swap file, sysctl, earlyoom | yes |
-| `setup-agentic-box.sh` | zsh shell, the axi browser tool, Chrome cleanup, disk upkeep | yes (apt, chsh, linger) |
-
-## setup-agentic-box.sh
-
-### Run it
+## Run it
 
 ```sh
-gh repo clone stanlrt/linux-configs /tmp/lc && /tmp/lc/setup-agentic-box.sh
+gh repo clone stanlrt/linux-configs /tmp/lc && /tmp/lc/setup.sh
 ```
 
-The script copies every config file into place, so you can delete the clone
-afterwards. Without a clone next to it, the script downloads the files from
-`main`. The repo is private, so the download needs `gh` logged in, or a
+| Command | Does |
+|---|---|
+| `./setup.sh` | menu, defaults pre-checked |
+| `./setup.sh --yes` | no menu, run the defaults |
+| `./setup.sh --only shell,cli` | no menu, run these modules |
+| `./setup.sh --all` | no menu, run every module |
+| `./setup.sh --list` | list modules and defaults, change nothing |
+| `./setup.sh --dry-run ...` | print the modules that would run, change nothing |
+
+Without a terminal, the menu is skipped and the defaults run. Without a clone,
+for example when the script is piped from `gh api`, it downloads the repo from
+`main` first. The repo is private, so that needs `gh` logged in, or a
 `GITHUB_TOKEN` variable.
 
-To pick up config changes, run the script again. When an installed file
-differs from the repo copy, the script keeps the old file as
-`<file>.bak-<date>` before it replaces it.
+The modules copy every config file into place, so you can delete the clone
+afterwards. To pick up config changes, run the setup again. When an installed
+file differs from the repo copy, the old file is kept as `<file>.bak-<date>`.
 
-Variables: `NODE_MAJOR` (default `24`) picks the Node.js version installed
-when `node` is missing.
+If a module fails, it stops at the failed step, the other modules still run,
+and the summary prints the command that re-runs the failed ones.
 
-### What it installs
+`setup-lowram-agentic.sh` and `setup-agentic-box.sh` are kept for old
+instructions. They run `setup.sh --only lowram` and
+`setup.sh --only cli,shell,browser,disk`.
 
-| Step | Installs | Where |
-|---|---|---|
-| 1 | `zsh git curl jq ca-certificates gnupg cron bc` | apt |
-| 2 | Node.js from NodeSource, only if `node` is missing; npm global prefix | `~/.npm-global` |
-| 3 | Google Chrome, only if missing | apt |
-| 4 | `chrome-devtools-axi`, `chrome-devtools-mcp` | `npm -g` |
-| 5 | axi agent skill, linked from the npm package | `~/.agents/skills`, `~/.claude/skills` |
-| 6 | `chrome-run`, `chrome-reaper`, reaper timer (every 15 min) | `~/bin`, `~/.config/systemd/user` |
-| 7 | starship prompt, only if missing | `~/.local/bin` |
-| 8 | zsh-autosuggestions, zsh-syntax-highlighting | `~/.zsh/` |
-| 9 | `zshrc`, `zshenv`, `aliases.zsh` | `~/.zshrc`, `~/.zshenv`, `~/.zsh/aliases.zsh` |
-| 10 | `clean-caches.sh` (cron, 04:00), `prune-disk` (daily timer) | `~/.local/bin`, crontab, `~/.config/systemd/user` |
-| 11 | zsh as login shell | `chsh` |
+## Modules
 
-Step 6 also enables systemd linger, so the user timers run when nobody is
-logged in. Step 10 removes the old `reap-orphan-chrome.sh` cron job if it
-finds it, because `chrome-reaper` replaces it.
+They run in this order.
+
+| Module | Default | Installs | Where |
+|---|---|---|---|
+| `lowram` | on below 16 GB RAM | zswap, swap file, sysctl tuning, earlyoom (see below) | system |
+| `cli` | on | `gh`, `rg` (ripgrep), `fd`, `jq`, `htop`, `tmux`, `rsync`, `unzip` | apt; `gh` from GitHub's apt repo |
+| `shell` | on | zsh, starship, zsh-autosuggestions, zsh-syntax-highlighting, dotfiles; zsh as login shell | `~/.zshrc`, `~/.zshenv`, `~/.zsh/`, `~/.local/bin` |
+| `claude` | on | Claude Code, native installer, only if missing | `~/.local/bin` |
+| `codex` | off | Codex CLI | `npm -g` |
+| `browser` | on | Google Chrome, `chrome-devtools-axi`, `chrome-devtools-mcp`, the axi agent skill, `chrome-run`, `chrome-reaper` timer | apt, `npm -g`, `~/.agents/skills`, `~/.claude/skills`, `~/bin`, `~/.config/systemd/user` |
+| `disk` | on | `clean-caches.sh` (cron, 04:00), `prune-disk` (daily timer) | `~/.local/bin`, crontab, `~/.config/systemd/user` |
+
+The `cli` module installs only generic helpers. Language toolchains are up to
+each user. `rg` is a fast `grep -r` and `fd` a simple `find`; both skip what
+`.gitignore` lists.
+
+`codex` and `browser` install Node.js from NodeSource if `node` is missing
+(`NODE_MAJOR`, default `24`), and set npm's global prefix to `~/.npm-global`,
+so global installs need no sudo.
+
+`browser` and `disk` enable systemd linger, so their user timers run when
+nobody is logged in. `browser` removes the old `reap-orphan-chrome.sh` cron
+job if it finds it, because `chrome-reaper` replaces it.
 
 ### Shell
 
@@ -123,9 +136,10 @@ nothing will use again, and skips anything a running process uses:
 Preview it without deleting: `PRUNE_DRY=1 ~/.local/bin/prune-disk.sh`. Its log
 is `journalctl -t prune-disk`.
 
-## setup-lowram-agentic.sh
+### lowram
 
-Tunes a small box for many agents at once:
+Tunes a small box for many agents at once. Needs sudo; the GRUB change takes
+effect after a reboot.
 
 1. zswap on (zstd, 25% pool), now and in GRUB
 2. swap file `/swap.img`, `SWAP_SIZE` (default `8G`)

@@ -1,4 +1,4 @@
-# ~/.zshenv — installed by linux-configs/setup-agentic-box.sh
+# ~/.zshenv — installed by linux-configs/setup.sh (module shell)
 # Read by every zsh, including non-interactive ones that agents spawn.
 [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
 export PATH="$HOME/bin:$HOME/.local/bin:$HOME/.npm-global/bin:$PATH"
