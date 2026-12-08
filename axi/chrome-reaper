@@ -17,31 +17,39 @@
 #   C. Orphaned Chrome / mcp whose bridge already died uncleanly (e.g. SIGKILL,
 #      which skips the group-teardown handler): reaped immediately by age too,
 #      so leaked Chrome never lives past MAX_AGE_H.
-#   D. Any other orphaned Chrome (e.g. from Playwright or a session whose node
-#      parent died) older than ORPHAN_GRACE_S. An orphan is adopted by PID 1 or,
-#      inside a login session, by the user's `systemd --user`. A live session
-#      always keeps a live node parent, so a systemd parent means nobody owns it.
-#      SIGKILL, because an orphan has no parent left to shut it down cleanly.
-#      (Replaces the old reap-orphan-chrome.sh cron job.)
+#   D. Any other orphaned Chrome browser (e.g. from Playwright, or a session
+#      whose node parent died) older than ORPHAN_GRACE_S (default MAX_AGE_H).
+#      An orphan is adopted by PID 1 or, inside a login session, by the user's
+#      `systemd --user`. False positives break agents, so this arm is narrow:
+#        - only the browser process (no --type=); its helpers exit with it;
+#          helpers of a live browser always have a Chrome parent, never systemd;
+#        - chrome_crashpad_handler is ALWAYS parented to systemd, even for a
+#          live session, and all Chromes share one crash database, so a handler
+#          is reaped only when none of this user's Chrome processes remain.
+#      (Replaces the old reap-orphan-chrome.sh cron job, which used PPID 1 only
+#      and so missed orphans adopted by systemd --user.)
 set -uo pipefail
 MAX_AGE_H=6                       # cap: nothing of ours (chrome/bridge/mcp) lives longer
 uid=$(id -u)
 root="/run/user/$uid/chrome"
 max_age_s=$(( MAX_AGE_H * 3600 ))
-ORPHAN_GRACE_S="${REAP_CHROME_GRACE:-1200}"   # arm D: skip orphans younger than 20 min (startup race)
+ORPHAN_GRACE_S="${REAP_CHROME_GRACE:-$max_age_s}"   # arm D minimum age
 
 # Refuse to signal Claude, ever. Belt-and-suspenders on top of the patterns.
-kill_safe() { # pid reason [signal]
-  local pid="$1" why="$2" sig="${3:-TERM}" comm
+kill_safe() { # pid reason
+  local pid="$1" why="$2" comm
   comm=$(ps -o comm= -p "$pid" 2>/dev/null || true)
   if [ "$comm" = claude ]; then
     logger -t chrome-reaper "REFUSED to kill claude pid=$pid"
     return 1
   fi
-  if kill -s "$sig" "$pid" 2>/dev/null; then
+  if kill "$pid" 2>/dev/null; then
     logger -t chrome-reaper "reaped pid=$pid comm=$comm ($why)"
   fi
 }
+
+# True if pid $1 is PID 1 or a systemd instance (which adopts orphans).
+orphaned_parent() { [ "$1" = 1 ] || [ "$(ps -o comm= -p "$1" 2>/dev/null)" = systemd ]; }
 
 ps -eo pid=,ppid=,etimes=,comm=,args= | while read -r pid ppid etimes comm args; do
   # Never touch a Claude process, whatever else matches.
@@ -75,11 +83,14 @@ ps -eo pid=,ppid=,etimes=,comm=,args= | while read -r pid ppid etimes comm args;
       continue ;;
   esac
 
-  # Arm D: any other orphaned Chrome past the grace period.
+  # Arm D: orphaned Chrome browser past the grace period (see header).
+  [ "$etimes" -ge "$ORPHAN_GRACE_S" ] || continue
   case "$comm" in
-    chrome|chrome_crashpad*|chrome-devtools)
-      [ "$etimes" -ge "$ORPHAN_GRACE_S" ] || continue
-      [ "$ppid" = 1 ] || [ "$(ps -o comm= -p "$ppid" 2>/dev/null)" = systemd ] || continue
-      kill_safe "$pid" "orphan chrome old=${etimes}s" KILL ;;
+    chrome|headless_shell)
+      case "$args" in *--type=*) continue ;; esac
+      orphaned_parent "$ppid" && kill_safe "$pid" "orphan chrome old=${etimes}s" ;;
+    chrome_crashpad*)
+      pgrep -u "$uid" -x 'chrome|headless_shell' >/dev/null && continue
+      orphaned_parent "$ppid" && kill_safe "$pid" "orphan crashpad old=${etimes}s" ;;
   esac
 done
