@@ -25,6 +25,52 @@ zle -N down-line-or-beginning-search
 bindkey '^[[A' up-line-or-beginning-search
 bindkey '^[[B' down-line-or-beginning-search
 
+# --- Modifier keys (xterm codes: Windows Terminal, iTerm2, GNOME, kitty) ---
+# zsh binds none of these by default, so they print as text (";5D").
+bindkey '^[[1;5D' backward-word      # Ctrl+Left
+bindkey '^[[1;5C' forward-word       # Ctrl+Right
+bindkey '^[[1;3D' backward-word      # Alt+Left
+bindkey '^[[1;3C' forward-word       # Alt+Right
+bindkey '^[[1;2D' backward-char      # Shift+Left (no selection in zsh)
+bindkey '^[[1;2C' forward-char       # Shift+Right
+bindkey '^[[H'    beginning-of-line  # Home
+bindkey '^[[F'    end-of-line        # End
+bindkey '^[[1~'   beginning-of-line  # Home (tmux/screen)
+bindkey '^[[4~'   end-of-line        # End (tmux/screen)
+bindkey '^[[3~'   delete-char        # Delete
+bindkey '^[[3;5~' kill-word          # Ctrl+Delete
+bindkey '^H'      backward-kill-word # Ctrl+Backspace
+bindkey '^[[3;3~' kill-word          # Alt+Delete
+bindkey '^[[1;6D' backward-word      # Ctrl+Shift+Left
+bindkey '^[[1;6C' forward-word       # Ctrl+Shift+Right
+bindkey '^[[1;5H' beginning-of-line  # Ctrl+Home
+bindkey '^[[1;5F' end-of-line        # Ctrl+End
+bindkey '^[[1;5A' up-history         # Ctrl+Up: full history, not prefix search
+bindkey '^[[1;5B' down-history       # Ctrl+Down
+bindkey '^[[1;2A' up-line            # Shift+Up (no selection in zsh)
+bindkey '^[[1;2B' down-line          # Shift+Down
+bindkey '^[[5~'   beginning-of-buffer-or-history # PageUp
+bindkey '^[[6~'   end-of-buffer-or-history       # PageDown
+bindkey '^[[Z'    reverse-menu-complete          # Shift+Tab
+
+# Ctrl+X Ctrl+E: edit the command line in $EDITOR (as in bash)
+autoload -Uz edit-command-line
+zle -N edit-command-line
+bindkey '^X^E' edit-command-line
+
+# Ctrl+Z on an empty line resumes the last stopped job; on a typed line it
+# parks the line, which comes back after the next command.
+_fg_or_park() {
+  if [[ -z $BUFFER ]]; then
+    BUFFER=fg
+    zle accept-line
+  else
+    zle push-input
+  fi
+}
+zle -N _fg_or_park
+bindkey '^Z' _fg_or_park
+
 # --- Aliases ---
 [ -f ~/.zsh/aliases.zsh ] && source ~/.zsh/aliases.zsh
 

@@ -64,7 +64,9 @@ job if it finds it, because `chrome-reaper` replaces it.
 ### Shell
 
 `shell/zshrc` holds settings that suit any box: history, case-insensitive
-completion, prefix history search on Up/Down, autosuggestions, syntax
+completion, prefix history search on Up/Down, the usual modifier keys (Ctrl/Alt
++arrows, Home, End, Delete, PageUp/Down, Shift+Tab), Ctrl+X Ctrl+E to edit
+the line in $EDITOR, Ctrl+Z to resume a stopped job, autosuggestions, syntax
 highlighting, starship, and a fix for a terminal stuck in mouse mode after an
 app crash. It also pins `CHROME_DEVTOOLS_AXI_MCP_PATH`, so axi does not resolve
 `chrome-devtools-mcp@latest` with npx on every start.
