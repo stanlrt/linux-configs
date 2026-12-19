@@ -79,12 +79,17 @@ ps -eo pid=,ppid=,etimes=,comm=,args= | while read -r pid ppid etimes comm args;
   # Arm A: chrome launched via chrome-run (under $root) — owner gone OR too old.
   case "$args" in
     *"--user-data-dir=$root/"*)
-      dir=$(sed -n 's/.*--user-data-dir=\('"$root"'\/[^ ]*\)\/profile.*/\1/p' <<<"$args")
-      [ -n "$dir" ] || continue
+      # Parameter expansion, not sed: $root holds slashes, which broke a s/// delimiter.
+      rest=${args#*--user-data-dir="$root"/}; dir="$root/${rest%%/*}"
+      [ "$dir" != "$root/" ] || continue
+      case "$args" in *--type=*) continue ;; esac  # browser only; helpers exit with it
       owner=""; [ -f "$dir/owner.pid" ] && owner=$(cat "$dir/owner.pid")
       if [ -n "$owner" ]; then
         kill -0 "$owner" 2>/dev/null && continue
         kill_safe "$pid" "chrome-run owner $owner gone" && rm -rf "$dir"
+      elif orphaned_parent "$ppid" && [ "$etimes" -ge 600 ]; then
+        # owner.pid gone (caller cleaned up early) and the launcher died: nobody drives it.
+        kill_safe "$pid" "chrome-run no owner, orphan ppid=$ppid" && rm -rf "$dir"
       elif [ "$etimes" -ge "$no_owner_max_s" ]; then
         kill_safe "$pid" "chrome-run no owner, old=${etimes}s" && rm -rf "$dir"
       fi
@@ -125,4 +130,15 @@ ps -eo pid=,ppid=,etimes=,comm=,args= | while read -r pid ppid etimes comm args;
       pgrep -u "$uid" -x 'chrome|headless_shell' >/dev/null && continue
       orphaned_parent "$ppid" && kill_safe "$pid" "orphan crashpad old=${etimes}s" ;;
   esac
+done
+
+# Sweep chrome-run dirs whose Chrome is gone. rm -rf above can race a browser
+# that is still exiting, and a caller may die before cleanup. The dir name holds
+# the browser pid (chrome-<pid>-<epoch>); a reused pid must also name this dir.
+for d in "$root"/chrome-*-*/; do
+  [ -d "$d" ] || continue
+  d=${d%/}; p=${d##*/chrome-}; p=${p%%-*}
+  if [ -r "/proc/$p/cmdline" ] && tr '\0' ' ' < "/proc/$p/cmdline" | grep -qF -- "$d/"; then continue; fi
+  [ -n "$(find "$d" -maxdepth 0 -mmin +2)" ] || continue  # not one being created right now
+  rm -rf "$d" && logger -t chrome-reaper "swept stale dir $d"
 done

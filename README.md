@@ -92,7 +92,7 @@ its place. So it decides by **owner**, not by age, wherever it can.
 | axi bridge (with its MCP server and Chrome) started by Claude Code | its Claude process has exited | |
 | same, Claude still running | it is 48 h old (backstop for forgotten Claude tabs) | `REAP_CHROME_OWNED_MAX_AGE_H` |
 | axi bridge with no known owner (Codex, started by hand) | it is 24 h old | `REAP_CHROME_NO_OWNER_MAX_AGE_H` |
-| Chrome from `chrome-run` | the owner process in its `owner.pid` file has exited; 24 h if there is no owner file | `REAP_CHROME_NO_OWNER_MAX_AGE_H` |
+| Chrome from `chrome-run` | the owner process in its `owner.pid` file has exited; with no owner file, 10 min once its parent has died, else 24 h. Profile dirs whose Chrome is gone are removed | `REAP_CHROME_NO_OWNER_MAX_AGE_H` |
 | `chrome-devtools-mcp` or puppeteer Chrome whose parent died | at once | |
 | any other Chrome browser whose parent died (e.g. Playwright) | it is 6 h old | `REAP_CHROME_GRACE` (seconds) |
 | `chrome_crashpad_handler` | none of the user's Chrome processes remain, and it is 6 h old | `REAP_CHROME_GRACE` (seconds) |
